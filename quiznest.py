@@ -2,7 +2,7 @@ import json
 import os
 import random
 import sqlite3
-from datetime import date
+from datetime import datetime, timedelta, timezone
 from flask import Flask, request, render_template_string, jsonify, Response
 
 app = Flask(__name__)
@@ -10,6 +10,11 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 DB = os.path.join(BASE, "quiznest_v3.db")
 Q_FILE = os.path.join(BASE, "questions.json")
 TEST_SIZE = 20
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def today():
+    return str(datetime.now(IST).date())
 
 
 def get_db():
@@ -37,206 +42,230 @@ def load_questions():
     return data
 
 
-def exams_list(questions):
-    names = []
-    for q in questions:
-        if q["exam"] not in names:
-            names.append(q["exam"])
-    return names
+def pool_for(exam):
+    return [q for q in load_questions() if q["exam"] == exam]
 
 
-def daily_questions(questions, exam):
-    pool = [q for q in questions if q["exam"] == exam]
-    rng = random.Random(exam + str(date.today()))
-    rng.shuffle(pool)
-    return pool[:10]
+def exam_cards():
+    counts = {}
+    for q in load_questions():
+        counts[q["exam"]] = counts.get(q["exam"], 0) + 1
+    return [{"name": k, "count": v} for k, v in counts.items()]
 
 
-def test_series(questions, exam):
-    pool = [q for q in questions if q["exam"] == exam]
-    tests = []
-    for i in range(0, len(pool), TEST_SIZE):
-        tests.append(pool[i:i + TEST_SIZE])
-    return tests
+def test_series(exam):
+    pool = pool_for(exam)
+    return [pool[i:i + TEST_SIZE] for i in range(0, len(pool), TEST_SIZE)]
 
 
-HEAD = """
-<link rel="manifest" href="/manifest.json">
-<meta name="theme-color" content="#5b3df5">
+def pick(exam, mode, n):
+    if mode == "daily":
+        pool = pool_for(exam)
+        random.Random(exam + today()).shuffle(pool)
+        return pool[:10], "Daily quiz: " + exam
+    tests = test_series(exam)
+    if not tests:
+        return [], exam
+    try:
+        number = int(n)
+    except ValueError:
+        number = 1
+    number = max(1, min(number, len(tests)))
+    return tests[number - 1], exam + ": Test " + str(number)
+
+
+TOP = """<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QuizNest</title>
+<link rel="manifest" href="/manifest.json">
+<meta name="theme-color" content="#7a4e3a">
 <link rel="apple-touch-icon" href="/icon.svg">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: 'Segoe UI', Arial, sans-serif; background: #fbf5ee; color: #3d2c24; }
+  nav { display: flex; gap: 14px; align-items: center; padding: 14px 18px; background: #fffaf4; border-bottom: 1px solid #eadccd; flex-wrap: wrap; }
+  nav a { color: #7a4e3a; text-decoration: none; font-weight: 600; }
+  nav .logo { font-size: 22px; margin-right: auto; }
+  main { max-width: 680px; margin: 0 auto; padding: 20px; }
+  .hero { background: linear-gradient(135deg, #f6d9c3, #f3e7c9); border-radius: 24px; padding: 32px 24px; text-align: center; margin-bottom: 20px; }
+  .hero h1 { margin: 0 0 8px; }
+  .card { background: #fffaf4; border: 1px solid #eadccd; border-radius: 18px; padding: 18px; margin-bottom: 14px; box-shadow: 0 4px 14px rgba(122,78,58,0.08); }
+  .btn, button { display: inline-block; background: #b5694a; color: white; border: 0; border-radius: 999px; padding: 12px 22px; font-size: 16px; text-decoration: none; cursor: pointer; margin: 8px 8px 0 0; }
+  .soft { background: #6f8f72; }
+  .option { display: block; border: 1px solid #eadccd; border-radius: 12px; padding: 12px; margin-top: 8px; cursor: pointer; }
+  .option:has(input:checked) { background: #f6d9c3; border-color: #b5694a; }
+  input[type=text] { width: 100%; padding: 12px; border: 1px solid #d9c6b4; border-radius: 12px; font-size: 16px; }
+  .small { color: #8a7366; font-size: 14px; }
+  .right { color: #3f7d4a; font-weight: bold; }
+  .wrong { color: #b23b3b; font-weight: bold; }
+</style>
 <script>
   if ('serviceWorker' in navigator) { navigator.serviceWorker.register('/sw.js'); }
   let installPrompt = null;
   window.addEventListener('beforeinstallprompt', function (e) {
     e.preventDefault();
     installPrompt = e;
-    var b = document.getElementById('installBtn');
-    if (b) { b.style.display = 'inline-block'; }
+    document.getElementById('installBtn').style.display = 'inline-block';
   });
   function installApp() { if (installPrompt) { installPrompt.prompt(); } }
 </script>
-<style>
-  * { box-sizing: border-box; }
-  body { font-family: Arial, sans-serif; background: #f3f0ff; margin: 0; color: #222; }
-  header { background: #5b3df5; color: white; padding: 18px 20px; font-size: 24px; font-weight: bold; }
-  main { max-width: 640px; margin: 0 auto; padding: 20px; }
-  .card { background: white; border-radius: 12px; padding: 18px; margin-bottom: 14px; box-shadow: 0 2px 6px rgba(0,0,0,0.08); }
-  a.btn, button { display: inline-block; background: #5b3df5; color: white; border: none; padding: 12px 20px; border-radius: 8px; font-size: 16px; text-decoration: none; cursor: pointer; margin-right: 8px; margin-top: 6px; }
-  a.plain { text-decoration: none; color: #222; }
-  label { display: block; padding: 6px 0; }
-  input[type=text] { padding: 10px; width: 100%; border: 1px solid #ccc; border-radius: 8px; font-size: 16px; }
-  .right { color: #0a8a3a; font-weight: bold; }
-  .wrong { color: #c62828; font-weight: bold; }
-  .small { color: #666; font-size: 14px; }
-</style>
+</head>
+<body>
+<nav>
+  <a class="logo" href="/">&#129722; QuizNest</a>
+  <a href="/">Home</a>
+  <a href="/exams">Exams</a>
+  <a href="/leaderboard">Leaderboard</a>
+  <button id="installBtn" onclick="installApp()" style="display:none; margin:0;">Install app</button>
+</nav>
+<main>
 """
 
-HEADER = '<header>QuizNest <button id="installBtn" onclick="installApp()" style="display:none; float:right; background:white; color:#5b3df5;">Install app</button></header>'
+BOTTOM = "</main></body></html>"
 
-HOME_PAGE = HEAD + HEADER + """
-<main>
-  <h2>Pick an exam</h2>
-  {% for e in exams %}
-    <div class="card">
-      <b>{{ e }}</b><br>
-      <a class="btn" href="/daily?exam={{ e }}">Daily 10</a>
-      <a class="btn" href="/tests?exam={{ e }}">Test series</a>
-    </div>
-  {% endfor %}
-  <a class="btn" href="/leaderboard">Leaderboard</a>
-</main>
+HOME = """
+<div class="hero">
+  <h1>Your cozy corner for exam practice</h1>
+  <p>A little practice every day.</p>
+  <a class="btn" href="/exams">Pick an exam</a>
+</div>
+<div class="card"><b>Daily quiz</b><br>Up to 10 questions, mixed again each day.</div>
+<div class="card"><b>Test series</b><br>Longer practice with answers and explanations.</div>
 """
 
-TESTS_PAGE = HEAD + HEADER + """
-<main>
-  <h2>{{ exam }}: test series</h2>
-  {% for t in tests %}
-    <div class="card">
-      <b>Test {{ loop.index }}</b> <span class="small">({{ t|length }} questions)</span><br>
-      <a class="btn" href="/test?exam={{ exam }}&n={{ loop.index }}">Start</a>
-    </div>
-  {% endfor %}
-  <a class="btn" href="/">Home</a>
-</main>
-"""
-
-QUIZ_PAGE = HEAD + HEADER + """
-<main>
-  <h2>{{ title }}</h2>
-  <form method="post" action="/submit">
-    <input type="hidden" name="exam" value="{{ exam }}">
-    <input type="hidden" name="mode" value="{{ mode }}">
-    <input type="hidden" name="n" value="{{ n }}">
-    <div class="card"><input type="text" name="name" placeholder="Your name" required></div>
-    {% for q in questions %}
-      <div class="card">
-        <b>{{ loop.index }}. {{ q['question'] }}</b><br>
-        <span class="small">{{ q['subject'] }}</span>
-        <label><input type="radio" name="q{{ q['id'] }}" value="a"> {{ q['a'] }}</label>
-        <label><input type="radio" name="q{{ q['id'] }}" value="b"> {{ q['b'] }}</label>
-        <label><input type="radio" name="q{{ q['id'] }}" value="c"> {{ q['c'] }}</label>
-        <label><input type="radio" name="q{{ q['id'] }}" value="d"> {{ q['d'] }}</label>
-      </div>
-    {% endfor %}
-    <button type="submit">Submit</button>
-  </form>
-</main>
-"""
-
-RESULT_PAGE = HEAD + HEADER + """
-<main>
+EXAMS = """
+<h2>Pick an exam</h2>
+{% for e in exams %}
   <div class="card">
-    <h2>{{ name }}, you scored {{ score }} out of {{ total }}</h2>
-    <p>{{ title }}</p>
+    <b>{{ e['name'] }}</b><br>
+    <span class="small">{{ e['count'] }} questions</span><br>
+    <a class="btn" href="/daily?exam={{ e['name']|urlencode }}">Daily quiz</a>
+    <a class="btn soft" href="/tests?exam={{ e['name']|urlencode }}">Test series</a>
   </div>
-  {% for r in review %}
+{% endfor %}
+"""
+
+TESTS = """
+<h2>{{ exam }}</h2>
+{% for t in tests %}
+  <div class="card">
+    <b>Test {{ loop.index }}</b> <span class="small">({{ t|length }} questions)</span><br>
+    <a class="btn" href="/test?exam={{ exam|urlencode }}&n={{ loop.index }}">Start</a>
+  </div>
+{% endfor %}
+"""
+
+QUIZ = """
+<h2>{{ title }}</h2>
+<form method="post" action="/submit">
+  <input type="hidden" name="exam" value="{{ exam }}">
+  <input type="hidden" name="mode" value="{{ mode }}">
+  <input type="hidden" name="n" value="{{ n }}">
+  <div class="card"><input type="text" name="name" placeholder="Your name" required></div>
+  {% for q in questions %}
     <div class="card">
-      <b>{{ loop.index }}. {{ r['question'] }}</b><br>
-      {% if r['correct'] %}<span class="right">Correct</span>{% else %}<span class="wrong">Wrong</span>{% endif %}
-      <br>Right answer: {{ r['right_text'] }}
-      <br><span class="small">{{ r['explanation'] }}</span>
+      <span class="small">{{ q['subject'] }}</span><br>
+      <b>{{ loop.index }}. {{ q['question'] }}</b>
+      {% for letter in ['a', 'b', 'c', 'd'] %}
+        <label class="option"><input type="radio" name="q{{ q['id'] }}" value="{{ letter }}"> {{ q[letter] }}</label>
+      {% endfor %}
     </div>
   {% endfor %}
-  <a class="btn" href="/">Home</a>
-  <a class="btn" href="/leaderboard">Leaderboard</a>
-</main>
+  <button type="submit">Submit</button>
+</form>
 """
 
-BOARD_PAGE = HEAD + HEADER + """
-<main>
-  <h2>Leaderboard</h2>
-  {% for s in scores %}
-    <div class="card"><b>{{ s['name'] }}</b>: {{ s['score'] }} / {{ s['total'] }}<br>
-    <span class="small">{{ s['exam'] }} ({{ s['mode'] }})</span></div>
-  {% endfor %}
-  <a class="btn" href="/">Home</a>
-</main>
+RESULT = """
+<div class="hero">
+  <h1>{{ score }} / {{ total }}</h1>
+  <p>Well done for practising, {{ name }}.</p>
+</div>
+{% for r in review %}
+  <div class="card">
+    <b>{{ loop.index }}. {{ r['question'] }}</b><br>
+    {% if r['ok'] %}<span class="right">Correct</span>{% else %}<span class="wrong">Not correct</span>{% endif %}
+    <br>Answer: {{ r['answer'] }}
+    <br><span class="small">{{ r['explanation'] }}</span>
+  </div>
+{% endfor %}
+<a class="btn" href="/exams">More practice</a>
+"""
+
+BOARD = """
+<h2>Leaderboard</h2>
+{% for s in scores %}
+  <div class="card"><b>{{ s['name'] }}</b>: {{ s['score'] }} / {{ s['total'] }}<br>
+  <span class="small">{{ s['exam'] }}</span></div>
+{% else %}
+  <div class="card">No scores yet.</div>
+{% endfor %}
 """
 
 
-def pick(questions, exam, mode, n):
-    if mode == "daily":
-        return daily_questions(questions, exam), "Daily 10: " + exam
-    tests = test_series(questions, exam)
-    idx = max(1, min(int(n or 1), len(tests))) - 1
-    return tests[idx], exam + ": Test " + str(idx + 1)
+def page(body, **data):
+    return render_template_string(TOP + body + BOTTOM, **data)
 
 
 @app.route("/")
 def home():
-    return render_template_string(HOME_PAGE, exams=exams_list(load_questions()))
+    return page(HOME)
+
+
+@app.route("/exams")
+def exams():
+    return page(EXAMS, exams=exam_cards())
 
 
 @app.route("/daily")
 def daily():
     exam = request.args.get("exam", "")
-    qs, title = pick(load_questions(), exam, "daily", 1)
-    return render_template_string(QUIZ_PAGE, questions=qs, title=title, exam=exam, mode="daily", n=1)
+    questions, title = pick(exam, "daily", 1)
+    return page(QUIZ, questions=questions, title=title, exam=exam, mode="daily", n=1)
 
 
 @app.route("/tests")
 def tests():
     exam = request.args.get("exam", "")
-    return render_template_string(TESTS_PAGE, exam=exam, tests=test_series(load_questions(), exam))
+    return page(TESTS, exam=exam, tests=test_series(exam))
 
 
 @app.route("/test")
 def test():
     exam = request.args.get("exam", "")
-    n = request.args.get("n", 1)
-    qs, title = pick(load_questions(), exam, "test", n)
-    return render_template_string(QUIZ_PAGE, questions=qs, title=title, exam=exam, mode="test", n=n)
+    n = request.args.get("n", "1")
+    questions, title = pick(exam, "test", n)
+    return page(QUIZ, questions=questions, title=title, exam=exam, mode="test", n=n)
 
 
 @app.route("/submit", methods=["POST"])
 def submit():
     exam = request.form.get("exam", "")
     mode = request.form.get("mode", "daily")
-    n = request.form.get("n", 1)
-    name = request.form.get("name", "Anonymous")
-    qs, title = pick(load_questions(), exam, mode, n)
+    name = request.form.get("name", "Friend")
+    questions, title = pick(exam, mode, request.form.get("n", "1"))
     score = 0
     review = []
-    for q in qs:
-        given = request.form.get("q" + str(q["id"]))
-        ok = given == q["answer"]
+    for q in questions:
+        ok = request.form.get("q" + str(q["id"])) == q["answer"]
         if ok:
             score += 1
         review.append({
             "question": q["question"],
-            "correct": ok,
-            "right_text": q[q["answer"]],
+            "ok": ok,
+            "answer": q[q["answer"]],
             "explanation": q.get("explanation", ""),
         })
     conn = get_db()
     conn.execute(
         "INSERT INTO scores (exam, mode, name, score, total, day) VALUES (?, ?, ?, ?, ?, ?)",
-        (exam, mode, name, score, len(qs), str(date.today())),
+        (exam, mode, name, score, len(questions), today()),
     )
     conn.commit()
     conn.close()
-    return render_template_string(RESULT_PAGE, name=name, score=score, total=len(qs), title=title, review=review)
+    return page(RESULT, name=name, score=score, total=len(questions), review=review)
 
 
 @app.route("/leaderboard")
@@ -244,7 +273,7 @@ def leaderboard():
     conn = get_db()
     scores = conn.execute("SELECT * FROM scores ORDER BY score DESC, id ASC LIMIT 10").fetchall()
     conn.close()
-    return render_template_string(BOARD_PAGE, scores=scores)
+    return page(BOARD, scores=scores)
 
 
 @app.route("/manifest.json")
@@ -254,8 +283,8 @@ def manifest():
         "short_name": "QuizNest",
         "start_url": "/",
         "display": "standalone",
-        "background_color": "#f3f0ff",
-        "theme_color": "#5b3df5",
+        "background_color": "#fbf5ee",
+        "theme_color": "#7a4e3a",
         "icons": [{"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}],
     })
 
@@ -264,9 +293,9 @@ def manifest():
 def icon():
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">'
-        '<rect width="512" height="512" rx="96" fill="#5b3df5"/>'
-        '<text x="256" y="340" font-size="280" text-anchor="middle" '
-        'fill="white" font-family="Arial" font-weight="bold">Q</text>'
+        '<rect width="512" height="512" rx="110" fill="#b5694a"/>'
+        '<text x="256" y="350" font-size="280" text-anchor="middle" '
+        'fill="#fffaf4" font-family="Arial" font-weight="bold">Q</text>'
         '</svg>'
     )
     return Response(svg, mimetype="image/svg+xml")
