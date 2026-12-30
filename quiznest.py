@@ -164,7 +164,7 @@ QUIZ = """
   <input type="hidden" name="exam" value="{{ exam }}">
   <input type="hidden" name="mode" value="{{ mode }}">
   <input type="hidden" name="n" value="{{ n }}">
-  <div class="card"><input type="text" name="name" placeholder="Your name" required></div>
+  <div class="card"><input type="text" id="studentName" name="name" placeholder="Your name" required></div>
   {% for q in questions %}
     <div class="card">
       <span class="small">{{ q['subject'] }}</span><br>
@@ -174,7 +174,7 @@ QUIZ = """
       {% endfor %}
     </div>
   {% endfor %}
-  <button type="submit">Submit</button>
+    <button type="submit">Submit</button> </form> <script>   var box = document.getElementById('studentName');   box.value = localStorage.getItem('quiznestName') || '';   box.form.addEventListener('submit', function () {     localStorage.setItem('quiznestName', box.value);   }); </script> <form style="display:none">
 </form>
 """
 
